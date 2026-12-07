@@ -8,12 +8,10 @@ const { build } = require('./lib/lua/minify');
 const { beautify } = require('./lib/lua/beautify');
 const { menu } = require('./lib/lua/menu');
 const staticFiles = require('./lib/http/static');
-const { isBrowser } = require('./lib/http/agent');
 const homeView = require('./lib/views/home');
 const scriptsView = require('./lib/views/scripts');
 const toolsView = require('./lib/views/tools');
 const discordView = require('./lib/views/discord');
-const steal = require('./lib/views/steal');
 const { esc } = require('./lib/views/layout');
 
 const PORT = Number(process.env.PORT || 3000);
@@ -96,6 +94,7 @@ function cleanName(name) {
   const safe = raw.replace(/[^\w.\- ]+/g, '_').slice(0, 64) || 'script.lua';
   return /\.lua$/i.test(safe) ? safe : safe + '.lua';
 }
+
 async function vistaScripts(req, res, extra) {
   const data = extra && extra.form ? extra.form : {};
   const code = String(data.codigo || '');
@@ -144,7 +143,7 @@ async function publicar(req, res) {
   const days = Number(data.dias || 0);
   const expires = days > 0 ? Date.now() + days * 86400000 : 0;
   const maxUses = Math.max(0, Math.min(100000, Number(data.usos || 0)));
-  const final = build({ code, name, id });
+  const final = build({ code });
 
   store.save({
     id,
@@ -155,51 +154,30 @@ async function publicar(req, res) {
     created: Date.now(),
     expires,
     maxUses,
-    uses: 0,
-    bots: 0,
-    humans: 0
+    uses: 0
   });
 
   const sig = token.sign(id, expires);
-  const url = base(req) + '/s/' + id + '?t=' + sig + '&e=' + expires;
-  return redirect(res, '/s/' + id + '?t=' + sig + '&e=' + expires + '&autor=1');
+  return redirect(res, '/s/' + id + '?t=' + sig + '&e=' + expires);
 }
 
 function handleScript(req, res, url) {
   const id = url.pathname.split('/').filter(Boolean)[1] || '';
   const doc = store.get(id);
-  const common = { discord: discord.FALLBACK, name: doc ? doc.name : id };
 
-  if (!doc) return send(res, 404, steal.page({ ...common, mode: 'missing' }));
-  if (doc.expires && Date.now() > doc.expires) return send(res, 410, steal.page({ ...common, mode: 'expired' }));
-  if (doc.maxUses && doc.uses >= doc.maxUses) return send(res, 429, steal.page({ ...common, mode: 'expired' }));
+  if (!doc) return send(res, 404, 'Script no encontrado', 'text/plain; charset=utf-8');
+  if (doc.expires && Date.now() > doc.expires) return send(res, 410, 'Enlace caducado', 'text/plain; charset=utf-8');
+  if (doc.maxUses && doc.uses >= doc.maxUses) return send(res, 429, 'Limite de usos alcanzado', 'text/plain; charset=utf-8');
 
   const exp = doc.expires || 0;
   const sig = url.searchParams.get('t') || '';
-  if (!token.verify(doc.id, exp, sig)) return send(res, 403, steal.page({ ...common, mode: 'invalid' }));
-
-  const autor = url.searchParams.get('autor') === '1';
-  if (!autor && isBrowser(req)) {
-    doc.humans++;
-    store.update(doc.id, { humans: doc.humans });
-    const link = base(req) + '/s/' + doc.id + '?t=' + sig + '&e=' + exp;
-    return send(res, 200, steal.page({
-      mode: 'locked',
-      name: doc.name,
-      lines: doc.lines,
-      size: doc.size,
-      code: doc.code,
-      loader: loaderFor(link),
-      link,
-      discord: discord.FALLBACK
-    }), 'text/html; charset=utf-8', { vary: 'User-Agent', 'x-darknes': 'humano' });
-  }
+  if (!token.verify(doc.id, exp, sig)) return send(res, 403, 'Firma invalida', 'text/plain; charset=utf-8');
 
   doc.uses++;
-  doc.bots++;
-  store.update(doc.id, { uses: doc.uses, bots: doc.bots });
-  return send(res, 200, doc.code, 'text/plain; charset=utf-8', { vary: 'User-Agent', 'x-darknes': 'ejecutor' });
+  store.update(doc.id, { uses: doc.uses });
+  return send(res, 200, doc.code, 'text/plain; charset=utf-8', { 'x-darknes': 'raw' });
 }
+
 async function herramienta(req, res, id) {
   if (!limit('h:' + ip(req), 30, 60000)) return toolsViewPage(res, { activa: id, error: 'Demasiadas peticiones.' });
   const data = await form(req);
@@ -213,8 +191,7 @@ async function herramienta(req, res, id) {
   if (Buffer.byteLength(code) > MAX_KB * 1024) return toolsViewPage(res, { activa: id, error: 'Supera los ' + MAX_KB + ' KB.' });
 
   if (id === 'ofuscar') {
-    const fake = 'preview';
-    return toolsViewPage(res, { activa: id, code, out: build({ code, name: 'ofuscado.lua', id: fake }) });
+    return toolsViewPage(res, { activa: id, code, out: build({ code }) });
   }
 
   if (id === 'desofuscar') {

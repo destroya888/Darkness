@@ -73,3 +73,9 @@ pre.salida{font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1
 .snippet[open] summary::after{content:"−"}
 .snippet p{font-size:12.5px;color:var(--gris);margin:8px 0}
 .snippet pre{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.55;color:#d6c9ff;background:rgba(3,2,7,.8);border-radius:10px;padding:10px;white-space:pre-wrap;overflow-x:auto;margin-bottom:8px}
+.row-tight{display:flex;gap:8px;flex-wrap:wrap}
+.mini-drop{display:flex;align-items:center;gap:8px;padding:12px;margin-bottom:10px;border:1.5px dashed rgba(169,123,255,.32);border-radius:12px;background:rgba(169,123,255,.05);cursor:pointer;font-size:13px;transition:border-color .2s,background .2s}
+.mini-drop:hover,.mini-drop.on{border-color:var(--vio);background:rgba(169,123,255,.12)}
+.mini-drop svg{width:20px;height:20px;color:var(--vio);flex:0 0 20px}
+.mini-drop b{font-size:13.5px}
+.mini-drop span{font-size:12px;color:var(--gris)}

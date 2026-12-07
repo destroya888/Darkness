@@ -3,16 +3,23 @@ const http = require('node:http');
 const store = require('./lib/store');
 const token = require('./lib/token');
 const discord = require('./lib/discord');
-const { analyze, MAX_KB } = require('./lib/lua/analyzer');
-const { build } = require('./lib/lua/minify');
-const { beautify } = require('./lib/lua/beautify');
-const { menu } = require('./lib/lua/menu');
+const analyzer = require('./lib/lua/analyzer');
+const minify = require('./lib/lua/minify');
+const beautify = require('./lib/lua/beautify');
+const menu = require('./lib/lua/menu');
 const staticFiles = require('./lib/http/static');
 const homeView = require('./lib/views/home');
 const scriptsView = require('./lib/views/scripts');
 const toolsView = require('./lib/views/tools');
 const discordView = require('./lib/views/discord');
-const { esc } = require('./lib/views/layout');
+const layout = require('./lib/views/layout');
+
+const analyze = analyzer.analyze;
+const MAX_KB = analyzer.MAX_KB;
+const build = minify.build;
+const beautifyCode = beautify.beautify;
+const menuCode = menu.menu;
+const esc = layout.esc;
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -184,7 +191,7 @@ async function herramienta(req, res, id) {
   const code = String(data.codigo || '');
 
   if (id === 'menu') {
-    return toolsViewPage(res, { activa: id, out: menu(data.titulo || 'Darknes Hub') });
+    return toolsViewPage(res, { activa: id, out: menuCode(data.titulo || 'Darknes Hub') });
   }
 
   if (!code.trim()) return toolsViewPage(res, { activa: id, error: 'Pega un codigo primero.' });
@@ -195,7 +202,7 @@ async function herramienta(req, res, id) {
   }
 
   if (id === 'desofuscar') {
-    return toolsViewPage(res, { activa: id, code, out: beautify(code) });
+    return toolsViewPage(res, { activa: id, code, out: beautifyCode(code) });
   }
 
   if (id === 'marca') {

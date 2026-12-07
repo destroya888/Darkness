@@ -52,5 +52,5 @@ document.querySelectorAll('[data-snippet]').forEach(btn => {
 });
 
 window.addEventListener('DOMContentLoaded', () => {
-  import('/assets/ads.js').catch(() => {});
+  import('/js/ads.js').catch(() => {});
 });

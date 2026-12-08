@@ -70,16 +70,27 @@ function validar(id, q) {
   return cands.some((c) => c === s);
 }
 
-function ctx(extra) {
-  return Object.assign(
-    {
-      site: SITE,
-      invite: INVITE,
-      scripts: store.list ? store.list() : [],
-      ua: ''
-    },
-    extra || {}
-  );
+function ctx(ruta, extra) {
+  const r = String(ruta || '/');
+  const base = {
+    site: SITE,
+    invite: INVITE,
+    path: r,
+    pathname: r,
+    ruta: r,
+    url: r,
+    pagina: r,
+    seccion: r,
+    active: r,
+    page: r,
+    title: '',
+    titulo: '',
+    config: {},
+    stats: {},
+    ua: '',
+    scripts: store.list ? store.list() : []
+  };
+  return Object.assign(base, extra || {});
 }
 
 function cabeceras(res) {
@@ -238,10 +249,10 @@ const server = http.createServer(async (req, res) => {
     if (serveStatic(req, res)) return;
 
     if (req.method === 'GET' || req.method === 'HEAD') {
-      if (p === '/') return sendHtml(res, render(homeMod, ctx()));
-      if (p === '/scripts') return sendHtml(res, render(scriptsMod, ctx()));
-      if (p === '/herramientas') return sendHtml(res, render(toolsMod, ctx()));
-      if (p === '/discord') return sendHtml(res, render(discordMod, ctx()));
+      if (p === '/') return sendHtml(res, render(homeMod, ctx(p)));
+      if (p === '/scripts') return sendHtml(res, render(scriptsMod, ctx(p)));
+      if (p === '/herramientas') return sendHtml(res, render(toolsMod, ctx(p)));
+      if (p === '/discord') return sendHtml(res, render(discordMod, ctx(p)));
 
       if (p === '/api/check') {
         return sendJson(res, 200, { ok: true, ua: agent.ua(req), browser: agent.isBrowser(req), headers: req.headers });
@@ -333,7 +344,7 @@ const server = http.createServer(async (req, res) => {
         if (quiereJson(req)) {
           return sendJson(res, 200, { ok: true, id: id, url: link, loader: loader });
         }
-        return sendHtml(res, render(scriptsMod, ctx({ publicado: { url: link, loader: loader, name: nombre } })));
+        return sendHtml(res, render(scriptsMod, ctx('/scripts', { publicado: { url: link, loader: loader, name: nombre } })));
       }
 
       if (p === '/api/bot/invite') {

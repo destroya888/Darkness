@@ -219,7 +219,7 @@ async function invitar(usos) {
   }
 }
 
-function handleScript(req, res, p, q) {
+async function handleScript(req, res, p, q) {
   const partes = p.slice(3).split('/').filter(Boolean);
   const id = partes[0] || '';
   const esRaw = partes[1] === 'raw';
@@ -301,7 +301,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      if (p.startsWith('/s/')) return handleScript(req, res, p, q);
+      if (p.startsWith('/s/')) return await handleScript(req, res, p, q);
       if (p === '/favicon.ico') { res.writeHead(204); return res.end(); }
       return notFound(res);
     }

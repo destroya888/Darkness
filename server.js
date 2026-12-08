@@ -8,11 +8,11 @@ const crypto = require('crypto');
 const analyzer = require('./lib/lua/analyzer');
 const minify = require('./lib/lua/minify');
 const beautifyMod = require('./lib/lua/beautify');
+const menuMod = require('./lib/lua/menu');
 const store = require('./lib/store');
 const agent = require('./lib/http/agent');
 const staticMod = require('./lib/http/static');
 
-const layoutMod = require('./lib/views/layout');
 const homeMod = require('./lib/views/home');
 const scriptsMod = require('./lib/views/scripts');
 const toolsMod = require('./lib/views/tools');
@@ -29,7 +29,7 @@ const MAX_BODY = 1024 * 1024;
 
 const pick = (m) =>
   typeof m === 'function' ? m : (m && (m.render || m.page || m.default)) || (() => '');
-const render = (m, ctx) => pick(m)(ctx);
+const render = (m, args) => pick(m)(args);
 
 const staticFn =
   typeof staticMod === 'function' ? staticMod : staticMod && (staticMod.serve || staticMod.handler);
@@ -48,6 +48,8 @@ const beautify =
   typeof beautifyMod === 'function'
     ? beautifyMod
     : (beautifyMod && (beautifyMod.beautify || beautifyMod.build)) || ((x) => x);
+
+const menu = typeof menuMod === 'function' ? menuMod : (menuMod && menuMod.menu) || (() => '');
 
 const DATA = path.join(__dirname, 'data');
 if (!fs.existsSync(DATA)) fs.mkdirSync(DATA, { recursive: true });
@@ -75,29 +77,6 @@ function validar(id, q) {
   if (!s) return false;
   const cands = [hmac(id + '|' + exp + '|' + max), hmac(id + exp + max)];
   return cands.some((c) => c === s);
-}
-
-function ctx(ruta, extra) {
-  const r = String(ruta || '/');
-  const base = {
-    site: SITE,
-    invite: INVITE,
-    path: r,
-    pathname: r,
-    ruta: r,
-    url: r,
-    pagina: r,
-    seccion: r,
-    active: r,
-    page: r,
-    title: '',
-    titulo: '',
-    config: {},
-    stats: {},
-    ua: '',
-    scripts: store.list ? store.list() : []
-  };
-  return Object.assign(base, extra || {});
 }
 
 function cabeceras(res) {
@@ -138,7 +117,7 @@ function notFound(res) {
     res,
     '<!doctype html><meta charset="utf-8"><title>404</title>' +
       '<body style="background:#07070b;color:#e6e6f0;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0;text-align:center">' +
-      '<div><h1 style="font-size:3rem;margin:0">404</h1><p style="color:#8a8aa0">Ese script no existe o fue borrado.</p>' +
+      '<div><h1 style="font-size:3rem;margin:0">404</h1><p style="color:#8a8aa0">Nada por aqui.</p>' +
       '<a href="/" style="color:#9d8bff">Volver al inicio</a></div>',
     404
   );
@@ -172,6 +151,13 @@ function leer(req) {
     });
     req.on('error', reject);
   });
+}
+
+function marca(code, autor) {
+  const nom = String(autor || 'Darknes Hub').replace(/\]\]/g, '').slice(0, 48);
+  return (
+    '--[[\n  ' + nom + '\n  Discord: ' + INVITE + '\n  Protegido con Darknes Hub\n]]\n\n' + code
+  );
 }
 
 let bot = null;
@@ -210,9 +196,7 @@ function handleScript(req, res, p, q) {
   const rec = store.get ? store.get(id) : null;
   if (!rec) return notFound(res);
 
-  if (!validar(id, q)) {
-    return sendText(res, 403, '-- Enlace invalido o firma alterada');
-  }
+  if (!validar(id, q)) return sendText(res, 403, '-- Enlace invalido o firma alterada');
 
   const ahora = Date.now();
   if (rec.exp && ahora > rec.exp) return sendText(res, 410, '-- Enlace expirado');
@@ -256,10 +240,21 @@ const server = http.createServer(async (req, res) => {
     if (serveStatic(req, res, p)) return;
 
     if (req.method === 'GET' || req.method === 'HEAD') {
-      if (p === '/') return sendHtml(res, render(homeMod, ctx(p)));
-      if (p === '/scripts') return sendHtml(res, render(scriptsMod, ctx(p)));
-      if (p === '/herramientas') return sendHtml(res, render(toolsMod, ctx(p)));
-      if (p === '/discord') return sendHtml(res, render(discordMod, ctx(p)));
+      if (p === '/') return sendHtml(res, render(homeMod, {}));
+      if (p === '/scripts') return sendHtml(res, render(scriptsMod, {}));
+      if (p === '/herramientas') return sendHtml(res, render(toolsMod, {}));
+      if (p === '/discord') {
+        let invite = INVITE;
+        let estado = 'listo';
+        try {
+          const nuevo = await invitar();
+          if (nuevo) invite = nuevo;
+          else estado = 'sin permiso o apagado';
+        } catch (e) {
+          estado = 'error';
+        }
+        return sendHtml(res, render(discordMod, { invite: invite, estado: estado, tag: '' }));
+      }
 
       if (p === '/api/check') {
         return sendJson(res, 200, { ok: true, ua: agent.ua(req), browser: agent.isBrowser(req), headers: req.headers });
@@ -284,6 +279,32 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST') {
       const body = await leer(req);
+
+      if (p.startsWith('/herramientas/')) {
+        const id = p.slice('/herramientas/'.length).replace(/\/+$/, '');
+        if (['ofuscar', 'desofuscar', 'menu', 'marca'].indexOf(id) < 0) return notFound(res);
+
+        const codigo = String(body.codigo || '');
+        if (id !== 'menu' && !codigo.trim()) {
+          return sendHtml(res, render(toolsMod, { activa: id, code: codigo, error: 'Pega el codigo primero.' }), 400);
+        }
+        if (Buffer.byteLength(codigo) > MAX_SCRIPT) {
+          return sendHtml(res, render(toolsMod, { activa: id, code: codigo, error: 'El limite es 200 KB.' }), 413);
+        }
+
+        let out = '';
+        let error = '';
+        try {
+          if (id === 'ofuscar') out = minify.build(codigo);
+          else if (id === 'desofuscar') out = beautify(codigo);
+          else if (id === 'menu') out = menu(String(body.titulo || 'Darknes Hub'));
+          else out = marca(codigo, body.autor);
+        } catch (e) {
+          error = e.message;
+        }
+
+        return sendHtml(res, render(toolsMod, { activa: id, code: codigo, out: out, error: error }));
+      }
 
       if (p === '/api/analyze') {
         const code = String(body.code || '');
@@ -351,7 +372,7 @@ const server = http.createServer(async (req, res) => {
         if (quiereJson(req)) {
           return sendJson(res, 200, { ok: true, id: id, url: link, loader: loader });
         }
-        return sendHtml(res, render(scriptsMod, ctx('/scripts', { publicado: { url: link, loader: loader, name: nombre } })));
+        return sendHtml(res, render(scriptsMod, { code: code, publicado: { url: link, loader: loader } }));
       }
 
       if (p === '/api/bot/invite') {

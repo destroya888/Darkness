@@ -1,134 +1,160 @@
-'use strict';
+(function () {
+  'use strict';
 
-const codigo = document.getElementById('codigo');
-const gutter = document.getElementById('gutter');
-const kb = document.getElementById('kb');
-const archivo = document.getElementById('archivo');
-const TOOPE = 200;
+  var archivo = document.querySelector('[data-archivo], #archivo, #file, input[type=file]');
+  var codigo = document.querySelector('[data-codigo], #codigo, textarea[name=codigo]');
+  var form = codigo ? codigo.closest('form') : null;
+  var resultado = document.querySelector('[data-resultado], #resultado, #salida');
+  var analizar = document.querySelector('[data-analizar], #analizar');
+  var contador = document.querySelector('[data-contador], #contador');
 
-function lineas() {
-  return codigo.value.replace(/\r\n?/g, '\n').split('\n');
-}
+  var LIMITE = 200 * 1024;
 
-function refrescar() {
-  const total = lineas().length;
-  const nums = [];
-  for (let i = 1; i <= total; i++) nums.push(i);
-  gutter.textContent = nums.join('\n');
-  gutter.scrollTop = codigo.scrollTop;
-  const peso = new Blob([codigo.value]).size / 1024;
-  kb.textContent = Math.round(peso) + ' / ' + TOOPE + ' KB';
-  kb.classList.toggle('over', peso > TOOPE);
-}
+  function bytes(s) {
+    return new Blob([s]).size;
+  }
 
-codigo.addEventListener('input', refrescar);
-codigo.addEventListener('scroll', () => { gutter.scrollTop = codigo.scrollTop; });
-codigo.addEventListener('keydown', e => {
-  if (e.key !== 'Tab') return;
-  e.preventDefault();
-  const s = codigo.selectionStart;
-  const t = codigo.selectionEnd;
-  codigo.value = codigo.value.slice(0, s) + '    ' + codigo.value.slice(t);
-  codigo.selectionStart = codigo.selectionEnd = s + 4;
-  refrescar();
-});
+  function pintar(html, clase) {
+    if (!resultado) return;
+    resultado.className = 'salida ' + (clase || '');
+    resultado.innerHTML = html;
+    resultado.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
 
-archivo.addEventListener('change', e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const lector = new FileReader();
-  lector.onload = () => {
-    codigo.value = String(lector.result || '');
-    const nombre = document.getElementById('nombre');
-    if (nombre && !nombre.value) nombre.value = file.name.replace(/\.[^.]+$/, '') + '.lua';
-    refrescar();
-  };
-  lector.readAsText(file);
-});
+  function medir() {
+    if (!codigo || !contador) return;
+    var n = bytes(codigo.value);
+    contador.textContent = (n / 1024).toFixed(1) + ' KB / 200 KB';
+    contador.classList.toggle('pasado', n > LIMITE);
+  }
 
-const drop = document.querySelector('.drop');
-['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('on'); }));
-['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('on'); }));
-drop.addEventListener('drop', e => {
-  const file = e.dataTransfer.files[0];
-  if (!file) return;
-  const lector = new FileReader();
-  lector.onload = () => { codigo.value = String(lector.result || ''); refrescar(); };
-  lector.readAsText(file);
-});
-
-document.getElementById('limpiar').addEventListener('click', () => {
-  codigo.value = '';
-  refrescar();
-});
-
-const EJEMPLO = [
-  'local Players = game.Players',
-  'local plr = Players.LocalPlayer',
-  '',
-  'local gui = Instance.new("ScreenGui")',
-  'gui.Name = "MenuRoto"',
-  '',
-  'local frame = Instance.new("Frame")',
-  'frame.Size = UDim2.new(0, 320, 0, 260)',
-  'frame.Position = UDim2.new(0, 40, 0, 40)',
-  'frame.Parent = gui',
-  '',
-  'local boton = Instance.new("TextButton")',
-  'boton.Text = "Activar"',
-  'boton.Parent = frame',
-  'boton.MouseButton1Click',
-  '',
-  'local activo = false',
-  '',
-  'function toggle()',
-  '    activo = true',
-  'end',
-  '',
-  'spawn(function()',
-  '    while true do',
-  '        if activo then',
-  '            plr.Character.Humanoid.WalkSpeed = 60',
-  '        end',
-  '    end',
-  'end)',
-  '',
-  'local ok, res = pcall(function()',
-  '    return game:HttpGet("http://miapi.com/config")',
-  'end)',
-  '',
-  'wait(2)',
-  'print("cargado")'
-].join('\n');
-
-document.getElementById('ejemplo').addEventListener('click', () => {
-  codigo.value = EJEMPLO;
-  refrescar();
-});
-
-const copiarErrores = document.getElementById('copiarErrores');
-if (copiarErrores) {
-  copiarErrores.addEventListener('click', () => {
-    const filas = [];
-    document.querySelectorAll('.item').forEach(item => {
-      const code = item.querySelector('.code');
-      const veces = item.querySelector('.veces');
-      const donde = item.querySelector('.donde');
-      const msg = item.querySelector('p');
-      const fix = item.querySelector('pre');
-      filas.push('[' + (code ? code.textContent : '') + '] ' + (veces ? veces.textContent + ' ' : '') + (donde ? donde.textContent : '') + ': ' + (msg ? msg.textContent : ''));
-      if (fix) filas.push('    arreglo: ' + fix.textContent.replace(/\n/g, '\n             '));
+  if (archivo) {
+    archivo.addEventListener('change', function () {
+      var f = archivo.files && archivo.files[0];
+      if (!f) return;
+      if (f.size > LIMITE) {
+        pintar('<p class="error">El archivo pasa de 200 KB.</p>', 'malo');
+        return;
+      }
+      var fr = new FileReader();
+      fr.onload = function () {
+        if (codigo) codigo.value = String(fr.result || '');
+        if (form) {
+          var nom = form.querySelector('[name=nombre]');
+          if (nom && !nom.value) nom.value = f.name.replace(/\.lua$/i, '').slice(0, 60);
+        }
+        medir();
+      };
+      fr.readAsText(f);
     });
-    navigator.clipboard.writeText(filas.join('\n')).then(
-      () => { copiarErrores.textContent = 'Copiado'; setTimeout(() => { copiarErrores.textContent = 'Copiar todo'; }, 1500); },
-      () => {}
-    );
+  }
+
+  if (codigo) codigo.addEventListener('input', medir);
+
+  function post(ruta, datos) {
+    return fetch(ruta, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(datos)
+    }).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok || !j.ok) throw new Error(j.error || 'Fallo del servidor');
+        return j;
+      });
+    });
+  }
+
+  if (analizar) {
+    analizar.addEventListener('click', function () {
+      if (!codigo || !codigo.value.trim()) return pintar('<p class="error">Pega un script primero.</p>', 'malo');
+      if (bytes(codigo.value) > LIMITE) return pintar('<p class="error">El limite es 200 KB.</p>', 'malo');
+
+      analizar.disabled = true;
+      pintar('<p class="nota">Analizando...</p>', '');
+
+      post('/api/analyze', { code: codigo.value })
+        .then(function (j) {
+          var total = (j.errors || []).reduce(function (a, e) { return a + (e.veces || 1); }, 0);
+          var cabecera =
+            '<p class="nota">' +
+            (total === 0 ? 'Sin problemas detectados.' : total + ' aviso(s) en ' + (j.errors || []).length + ' grupo(s).') +
+            '</p>';
+          var lista = (j.errors || [])
+            .map(function (e) {
+              return (
+                '<li><code>' + e.codigo + '</code> ' +
+                '<strong>' + e.mensaje + '</strong>' +
+                (e.veces > 1 ? ' <b class="x">x' + e.veces + '</b>' : '') +
+                (e.lineas && e.lineas.length ? '<br><small>Lineas: ' + e.lineas.join(', ') + '</small>' : '') +
+                '</li>'
+              );
+            })
+            .join('');
+          pintar(cabecera + (lista ? '<ul class="lista-errores">' + lista + '</ul>' : ''), total ? 'malo' : 'bueno');
+        })
+        .catch(function (e) { pintar('<p class="error">' + e.message + '</p>', 'malo'); })
+        .then(function () { analizar.disabled = false; });
+    });
+  }
+
+  if (form && codigo) {
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      if (!codigo.value.trim()) return pintar('<p class="error">Pega un script primero.</p>', 'malo');
+      if (bytes(codigo.value) > LIMITE) return pintar('<p class="error">El limite es 200 KB.</p>', 'malo');
+
+      var datos = { code: codigo.value };
+      var nom = form.querySelector('[name=nombre]');
+      var dias = form.querySelector('[name=dias]');
+      var max = form.querySelector('[name=max]');
+      if (nom) datos.nombre = nom.value;
+      if (dias) datos.dias = dias.value;
+      if (max) datos.max = max.value;
+
+      var boton = form.querySelector('[type=submit]');
+      if (boton) boton.disabled = true;
+      pintar('<p class="nota">Ofuscando y firmando enlace...</p>', '');
+
+      post('/api/publicar', datos)
+        .then(function (j) {
+          pintar(
+            '<div class="exito">' +
+              '<p class="nota">Listo. Pega esto en Delta:</p>' +
+              '<pre><code>' + j.loader + '</code></pre>' +
+              '<div class="acciones">' +
+                '<button type="button" class="btn" data-copiar="' + j.loader + '">Copiar loader</button>' +
+                '<a class="btn suave" href="' + j.url + '" target="_blank" rel="noopener">Abrir enlace</a>' +
+              '</div>' +
+              '<p class="nota chico">El enlace esta firmado: si lo abren en navegador veran el muro, si lo abren en Delta reciben el codigo.</p>' +
+            '</div>',
+            'bueno'
+          );
+        })
+        .catch(function (e) { pintar('<p class="error">' + e.message + '</p>', 'malo'); })
+        .then(function () { if (boton) boton.disabled = false; });
+    });
+  }
+
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-copiar]');
+    if (!b) return;
+    var t = b.getAttribute('data-copiar');
+    var fin = function () {
+      var o = b.textContent;
+      b.textContent = 'Copiado';
+      setTimeout(function () { b.textContent = o; }, 1400);
+    };
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(fin, fin);
+    else {
+      var ta = document.createElement('textarea');
+      ta.value = t;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      fin();
+    }
   });
-}
 
-const ce = document.getElementById('copiarEnlace');
-if (ce) ce.addEventListener('click', () => navigator.clipboard.writeText(document.getElementById('enlaceFinal').textContent));
-const cl = document.getElementById('copiarLoader');
-if (cl) cl.addEventListener('click', () => navigator.clipboard.writeText(document.getElementById('loaderFinal').textContent));
-
-refrescar();
+  medir();
+})();

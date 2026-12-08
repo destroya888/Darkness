@@ -27,6 +27,8 @@ const GUILD = process.env.SID || '1571016148332453890';
 const MAX_SCRIPT = 200 * 1024;
 const MAX_BODY = 1024 * 1024;
 
+const DIR_SCRIPTS = path.join(__dirname, 'data', 'scripts');
+
 const pick = (m) =>
   typeof m === 'function' ? m : (m && (m.render || m.page || m.default)) || (() => '');
 const render = (m, args) => pick(m)(args);
@@ -77,6 +79,29 @@ function validar(id, q) {
   if (!s) return false;
   const cands = [hmac(id + '|' + exp + '|' + max), hmac(id + exp + max)];
   return cands.some((c) => c === s);
+}
+
+function listar() {
+  try {
+    return fs
+      .readdirSync(DIR_SCRIPTS)
+      .filter((n) => n.endsWith('.json'))
+      .map((n) => {
+        try {
+          return JSON.parse(fs.readFileSync(path.join(DIR_SCRIPTS, n), 'utf8'));
+        } catch (e) {
+          return null;
+        }
+      })
+      .filter(Boolean)
+      .sort((a, b) => (b.created || 0) - (a.created || 0));
+  } catch (e) {
+    return [];
+  }
+}
+
+function expira(rec) {
+  return Number(rec.expires || rec.exp || 0);
 }
 
 function cabeceras(res) {
@@ -155,9 +180,7 @@ function leer(req) {
 
 function marca(code, autor) {
   const nom = String(autor || 'Darknes Hub').replace(/\]\]/g, '').slice(0, 48);
-  return (
-    '--[[\n  ' + nom + '\n  Discord: ' + INVITE + '\n  Protegido con Darknes Hub\n]]\n\n' + code
-  );
+  return '--[[\n  ' + nom + '\n  Discord: ' + INVITE + '\n  Protegido con Darknes Hub\n]]\n\n' + code;
 }
 
 let bot = null;
@@ -193,19 +216,19 @@ function handleScript(req, res, p, q) {
 
   if (!/^[a-f0-9]{6,32}$/.test(id)) return notFound(res);
 
-  const rec = store.get ? store.get(id) : null;
+  const rec = store.get(id);
   if (!rec) return notFound(res);
 
   if (!validar(id, q)) return sendText(res, 403, '-- Enlace invalido o firma alterada');
 
-  const ahora = Date.now();
-  if (rec.exp && ahora > rec.exp) return sendText(res, 410, '-- Enlace expirado');
-  if (rec.max && rec.uses >= rec.max) return sendText(res, 410, '-- Limite de usos alcanzado');
+  const exp = expira(rec);
+  if (exp && Date.now() > exp) return sendText(res, 410, '-- Enlace expirado');
+  if (rec.max && (rec.uses || 0) >= rec.max) return sendText(res, 410, '-- Limite de usos alcanzado');
 
   const bypass = q.get('d') === '1';
 
   if (!esRaw && !bypass && agent.isBrowser(req)) {
-    const link = SITE + '/s/' + id + '?' + firmar(id, rec.exp || 0, rec.max || 0);
+    const link = SITE + '/s/' + id + '?' + firmar(id, exp, rec.max || 0);
     return sendHtml(
       res,
       render(stealMod, {
@@ -216,7 +239,7 @@ function handleScript(req, res, p, q) {
     );
   }
 
-  if (store.touch) store.touch(id);
+  store.update(id, { uses: (rec.uses || 0) + 1 });
   sendText(res, 200, rec.code);
 }
 
@@ -266,8 +289,8 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/scripts') {
         return sendJson(res, 200, {
           ok: true,
-          scripts: (store.list ? store.list() : []).map((s) => ({
-            id: s.id, name: s.name, uses: s.uses, max: s.max, exp: s.exp
+          scripts: listar().map((s) => ({
+            id: s.id, name: s.name, uses: s.uses, max: s.max, exp: expira(s)
           }))
         });
       }
@@ -349,18 +372,18 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { ok: false, error: 'No se pudo ofuscar: ' + e.message });
         }
 
-        const id = crypto.randomBytes(6).toString('hex');
+        const id = store.newId();
         const dias = Math.min(Math.max(Number(body.dias) || 0, 0), 365);
         const max = Math.min(Math.max(Number(body.max) || 0, 0), 100000);
         const exp = dias ? Date.now() + dias * 86400000 : 0;
         const nombre = String(body.nombre || 'script').slice(0, 60).trim() || 'script';
 
-        store.create({
+        store.save({
           id: id,
           name: nombre,
           code: ofuscado,
           orig: code,
-          exp: exp,
+          expires: exp,
           max: max,
           uses: 0,
           created: Date.now()
@@ -398,5 +421,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log('Darknes Hub en ' + SITE + ' (puerto ' + PORT + ')');
+  store.ensure();
+  try { store.prune(); } catch (e) {}
   arrancarBot();
 });

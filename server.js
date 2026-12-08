@@ -104,17 +104,6 @@ function expira(rec) {
   return Number(rec.expires || rec.exp || 0);
 }
 
-function loaderDe(link) {
-  return [
-    "local u='" + link + "'",
-    'local s=game:HttpGet(u)',
-    "if s:match('^%s*<') then s=game:HttpGet(u..'&d=1') end",
-    'local f,e=loadstring(s)',
-    "if not f then return warn('[Darknes] '..tostring(e)) end",
-    'f()'
-  ].join('\n');
-}
-
 function cabeceras(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer-when-downgrade');
@@ -143,8 +132,7 @@ function sendText(res, code, txt) {
   res.writeHead(code, {
     'Content-Type': 'text/plain; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
-    'X-Darknes': 'lua'
+    'Access-Control-Allow-Origin': '*'
   });
   res.end(txt);
 }
@@ -408,7 +396,7 @@ const server = http.createServer(async (req, res) => {
         });
 
         const link = SITE + '/s/' + id + '?' + firmar(id, exp, max);
-        const loader = loaderDe(link);
+        const loader = 'loadstring(game:HttpGet("' + link + '&d=1"))()';
 
         if (quiereJson(req)) {
           return sendJson(res, 200, { ok: true, id: id, url: link, loader: loader });

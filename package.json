@@ -3,10 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "main": "server.js",
-  "engines": { "node": ">=18" },
-  "scripts": { "start": "node server.js" },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
-    "discord.js": "^14.16.3",
+    "discord.js": "^14.14.1",
     "luamin": "^1.0.5"
   }
 }

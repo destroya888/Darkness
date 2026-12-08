@@ -79,10 +79,24 @@ pre.salida{font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1
 .mini-drop svg{width:20px;height:20px;color:var(--vio);flex:0 0 20px}
 .mini-drop b{font-size:13.5px}
 .mini-drop span{font-size:12px;color:var(--gris)}
-.exito{margin-top:18px;padding:16px;border:1px solid rgba(52,211,153,.35);border-radius:14px;background:rgba(16,185,129,.07)}
-.exito pre{margin:10px 0;padding:12px;border-radius:10px;background:#05050a;overflow-x:auto;font-size:.72rem;color:#9ef0c8}
+
+/* salida del analizador y del publicador */
+.salida{display:block}
+.salida.bueno{border-left:3px solid var(--turq);padding-left:12px}
+.salida.malo{border-left:3px solid var(--rojo);padding-left:12px}
+.salida .error{color:#ffc3ce;font-size:13.5px}
+.salida .nota{font-size:13px;color:var(--gris);line-height:1.5}
+.salida .nota b,.salida .nota strong{color:var(--ink)}
+.lista-errores{list-style:none;display:flex;flex-direction:column;gap:9px;margin:12px 0 0}
+.lista-errores li{border:1px solid var(--linea);border-left:3px solid var(--rojo);border-radius:11px;padding:11px 12px;background:rgba(227,59,87,.06);font-size:13.5px;line-height:1.5}
+.lista-errores li code{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#ffb8c4;background:rgba(227,59,87,.18);padding:2px 7px;border-radius:6px;margin-right:6px}
+.lista-errores li b.x{color:#ffb8c4;font-size:11px;background:rgba(227,59,87,.2);padding:2px 7px;border-radius:6px;margin-left:6px}
+.lista-errores li small{color:var(--gris);font-size:11.5px}
+
+.exito{margin-top:18px;padding:16px;border:1px solid rgba(56,225,208,.35);border-radius:14px;background:rgba(56,225,208,.07)}
+.exito pre{margin:10px 0;padding:12px;border-radius:10px;background:#05050a;overflow-x:auto;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#9ef0c8;border:1px solid rgba(56,225,208,.22)}
 .exito .acciones{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
-.exito .btn{flex:1;min-width:130px;padding:11px;border-radius:10px;text-align:center}
-.exito .btn.suave{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:#e8e8f4;text-decoration:none}
-.nota.chico{font-size:.66rem;color:#6d6d85}
-.contador.pasado{color:#f87171}
+.exito .btn{flex:1;min-width:130px;min-height:44px;padding:0 14px;border-radius:11px;font-size:13.5px}
+.exito .btn.suave{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:var(--ink);text-decoration:none}
+.nota.chico{font-size:12px;color:var(--gris)}
+.contador.pasado{color:#ffb8c4;border-color:rgba(227,59,87,.6)}

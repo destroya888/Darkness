@@ -8,7 +8,7 @@ function aviso(texto) {
   if (!t) return;
   t.textContent = texto;
   t.classList.add('on');
-  setTimeout(() => t.classList.remove('on'), 2000);
+  setTimeout(() => t.classList.remove('on'), 2200);
 }
 
 function cargarEn(textarea, file) {
@@ -20,8 +20,10 @@ function cargarEn(textarea, file) {
   const lector = new FileReader();
   lector.onload = () => {
     textarea.value = String(lector.result || '');
+    textarea.dispatchEvent(new Event('input'));
     aviso('Archivo cargado: ' + file.name);
   };
+  lector.onerror = () => aviso('No se pudo leer el archivo');
   lector.readAsText(file);
 }
 
@@ -29,12 +31,21 @@ document.querySelectorAll('form.tool').forEach(form => {
   const input = form.querySelector('input[type="file"]');
   const area = form.querySelector('textarea[name="codigo"]');
   const drop = form.querySelector('.mini-drop');
-  if (!input || !area) return;
-  input.addEventListener('change', e => cargarEn(area, e.target.files[0]));
-  if (!drop) return;
+  if (!input || !area || !drop) return;
+  drop.addEventListener('click', e => {
+    e.preventDefault();
+    input.click();
+  });
+  input.addEventListener('change', () => {
+    if (input.files && input.files[0]) cargarEn(area, input.files[0]);
+    input.value = '';
+  });
   ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('on'); }));
   ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('on'); }));
-  drop.addEventListener('drop', e => cargarEn(area, e.dataTransfer.files[0]));
+  drop.addEventListener('drop', e => {
+    const file = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) cargarEn(area, file);
+  });
 });
 
 if (boton && salida) {

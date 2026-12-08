@@ -141,9 +141,9 @@ function notFound(res) {
   sendHtml(
     res,
     '<!doctype html><meta charset="utf-8"><title>404</title>' +
-      '<body style="background:#07070b;color:#e6e6f0;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0;text-align:center">' +
-      '<div><h1 style="font-size:3rem;margin:0">404</h1><p style="color:#8a8aa0">Nada por aqui.</p>' +
-      '<a href="/" style="color:#9d8bff">Volver al inicio</a></div>',
+      '<body style="background:#05040a;color:#f2eeff;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0;text-align:center">' +
+      '<div><h1 style="font-size:3rem;margin:0">404</h1><p style="color:#8a84a5">Nada por aqui.</p>' +
+      '<a href="/" style="color:#b39cff">Volver al inicio</a></div>',
     404
   );
 }
@@ -197,16 +197,26 @@ function arrancarBot() {
   }
 }
 
-async function invitar() {
+async function invitar(usos) {
   if (!bot || !bot.isReady()) return null;
-  const g = await bot.guilds.fetch(GUILD);
-  const yo = g.members.me;
-  const canal = g.channels.cache.find(
-    (c) => c.type === 0 && c.permissionsFor(yo) && c.permissionsFor(yo).has('CreateInstantInvite')
-  );
-  if (!canal) return null;
-  const inv = await canal.createInvite({ maxAge: 86400, maxUses: 0, unique: true });
-  return inv.url;
+  try {
+    const g = await bot.guilds.fetch(GUILD);
+    const yo = g.members.me;
+    const canal = g.channels.cache.find(
+      (c) => c.type === 0 && c.permissionsFor(yo) && c.permissionsFor(yo).has('CreateInstantInvite')
+    );
+    if (!canal) return null;
+    const inv = await canal.createInvite({
+      maxAge: 3600,
+      maxUses: usos || 1,
+      unique: true,
+      reason: 'Darknes Hub'
+    });
+    return inv.url;
+  } catch (e) {
+    console.log('[bot] invite: ' + e.message);
+    return null;
+  }
 }
 
 function handleScript(req, res, p, q) {
@@ -228,13 +238,13 @@ function handleScript(req, res, p, q) {
   const bypass = q.get('d') === '1';
 
   if (!esRaw && !bypass && agent.isBrowser(req)) {
-    const link = SITE + '/s/' + id + '?' + firmar(id, exp, rec.max || 0);
+    const nuevo = await invitar(1);
     return sendHtml(
       res,
       render(stealMod, {
-        loader: "loadstring(game:HttpGet('" + link + "'))()",
-        invite: INVITE,
-        nombre: rec.name
+        invite: nuevo || INVITE,
+        nombre: rec.name,
+        bot: Boolean(nuevo)
       })
     );
   }
@@ -267,16 +277,12 @@ const server = http.createServer(async (req, res) => {
       if (p === '/scripts') return sendHtml(res, render(scriptsMod, {}));
       if (p === '/herramientas') return sendHtml(res, render(toolsMod, {}));
       if (p === '/discord') {
-        let invite = INVITE;
-        let estado = 'listo';
-        try {
-          const nuevo = await invitar();
-          if (nuevo) invite = nuevo;
-          else estado = 'sin permiso o apagado';
-        } catch (e) {
-          estado = 'error';
-        }
-        return sendHtml(res, render(discordMod, { invite: invite, estado: estado, tag: '' }));
+        const nuevo = await invitar(1);
+        return sendHtml(res, render(discordMod, {
+          invite: nuevo || INVITE,
+          estado: nuevo ? 'generando invites' : 'invite fijo',
+          tag: ''
+        }));
       }
 
       if (p === '/api/check') {
@@ -399,13 +405,9 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (p === '/api/bot/invite') {
-        try {
-          const url2 = await invitar();
-          if (!url2) return sendJson(res, 503, { ok: false, error: 'El bot no esta listo o le falta permiso.' });
-          return sendJson(res, 200, { ok: true, url: url2 });
-        } catch (e) {
-          return sendJson(res, 500, { ok: false, error: e.message });
-        }
+        const nuevo = await invitar(Number(body.usos) || 1);
+        if (!nuevo) return sendJson(res, 503, { ok: false, error: 'El bot no esta listo o le falta permiso.' });
+        return sendJson(res, 200, { ok: true, url: nuevo });
       }
 
       return notFound(res);

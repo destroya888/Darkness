@@ -79,3 +79,4 @@ if (descargar && salida) {
     aviso('Descargando ' + enlace.download);
   });
 }
+console.log("✅ TODO CARGADO");

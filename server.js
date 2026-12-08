@@ -31,11 +31,18 @@ const pick = (m) =>
   typeof m === 'function' ? m : (m && (m.render || m.page || m.default)) || (() => '');
 const render = (m, ctx) => pick(m)(ctx);
 
-const staticRaw = staticMod;
-const serveStatic =
-  typeof staticRaw === 'function'
-    ? staticRaw
-    : (staticRaw && (staticRaw.serve || staticRaw.handler)) || (() => false);
+const staticFn =
+  typeof staticMod === 'function' ? staticMod : staticMod && (staticMod.serve || staticMod.handler);
+
+function serveStatic(req, res, ruta) {
+  if (!staticFn) return false;
+  try {
+    return staticFn(req, res, ruta) === true;
+  } catch (e) {
+    console.log('[static] ' + e.message);
+    return false;
+  }
+}
 
 const beautify =
   typeof beautifyMod === 'function'
@@ -246,7 +253,7 @@ const server = http.createServer(async (req, res) => {
   const q = url.searchParams;
 
   try {
-    if (serveStatic(req, res)) return;
+    if (serveStatic(req, res, p)) return;
 
     if (req.method === 'GET' || req.method === 'HEAD') {
       if (p === '/') return sendHtml(res, render(homeMod, ctx(p)));

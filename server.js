@@ -1,261 +1,363 @@
 'use strict';
-const http = require('node:http');
-const store = require('./lib/store');
-const token = require('./lib/token');
-const discord = require('./lib/discord');
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
 const analyzer = require('./lib/lua/analyzer');
 const minify = require('./lib/lua/minify');
-const beautify = require('./lib/lua/beautify');
-const menu = require('./lib/lua/menu');
-const staticFiles = require('./lib/http/static');
-const homeView = require('./lib/views/home');
-const scriptsView = require('./lib/views/scripts');
-const toolsView = require('./lib/views/tools');
-const discordView = require('./lib/views/discord');
-const layout = require('./lib/views/layout');
+const beautifyMod = require('./lib/lua/beautify');
+const store = require('./lib/store');
+const agent = require('./lib/http/agent');
+const staticMod = require('./lib/http/static');
 
-const analyze = analyzer.analyze;
-const MAX_KB = analyzer.MAX_KB;
-const build = minify.build;
-const beautifyCode = beautify.beautify;
-const menuCode = menu.menu;
-const esc = layout.esc;
+const layoutMod = require('./lib/views/layout');
+const homeMod = require('./lib/views/home');
+const scriptsMod = require('./lib/views/scripts');
+const toolsMod = require('./lib/views/tools');
+const discordMod = require('./lib/views/discord');
+const stealMod = require('./lib/views/steal');
 
 const PORT = Number(process.env.PORT || 3000);
-const HOST = process.env.HOST || '0.0.0.0';
+const SITE = String(process.env.SITE_URL || 'http://localhost:' + PORT).replace(/\/+$/, '');
+const INVITE = process.env.DISCORD_INVITE || 'https://discord.gg/ykHwgmQnD';
+const GUILD = process.env.SID || '1571016148332453890';
+
+const MAX_SCRIPT = 200 * 1024;
 const MAX_BODY = 1024 * 1024;
-const SITE = (process.env.SITE_URL || '').replace(/\/+$/, '');
 
-const buckets = new Map();
+const pick = (m) =>
+  typeof m === 'function' ? m : (m && (m.render || m.page || m.default)) || (() => '');
+const render = (m, ctx) => pick(m)(ctx);
 
-function limit(key, max, ms) {
-  const now = Date.now();
-  const b = buckets.get(key);
-  if (!b || now > b.reset) {
-    buckets.set(key, { n: 1, reset: now + ms });
-    return true;
-  }
-  b.n++;
-  return b.n <= max;
+const staticRaw = staticMod;
+const serveStatic =
+  typeof staticRaw === 'function'
+    ? staticRaw
+    : (staticRaw && (staticRaw.serve || staticRaw.handler)) || (() => false);
+
+const beautify =
+  typeof beautifyMod === 'function'
+    ? beautifyMod
+    : (beautifyMod && (beautifyMod.beautify || beautifyMod.build)) || ((x) => x);
+
+const DATA = path.join(__dirname, 'data');
+if (!fs.existsSync(DATA)) fs.mkdirSync(DATA, { recursive: true });
+
+function secreto() {
+  if (process.env.SIGNING_SECRET) return process.env.SIGNING_SECRET;
+  const f = path.join(DATA, '.secret');
+  if (fs.existsSync(f)) return fs.readFileSync(f, 'utf8').trim();
+  const s = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(f, s);
+  return s;
+}
+const SECRET = secreto();
+
+const hmac = (t) => crypto.createHmac('sha256', SECRET).update(t).digest('base64url');
+
+function firmar(id, exp, max) {
+  return 'e=' + exp + '&m=' + max + '&s=' + encodeURIComponent(hmac(id + '|' + exp + '|' + max));
 }
 
-function ip(req) {
-  const fwd = req.headers['x-forwarded-for'];
-  if (fwd) return String(fwd).split(',')[0].trim();
-  return req.socket.remoteAddress || '0.0.0.0';
+function validar(id, q) {
+  const exp = Number(q.get('e') || 0);
+  const max = Number(q.get('m') || 0);
+  const s = q.get('s') || '';
+  if (!s) return false;
+  const cands = [hmac(id + '|' + exp + '|' + max), hmac(id + exp + max)];
+  return cands.some((c) => c === s);
 }
 
-function base(req) {
-  if (SITE) return SITE;
-  const host = req.headers.host || 'localhost:' + PORT;
-  if (/localhost|127\.0\.0\.1/.test(host)) return 'http://' + host;
-  return 'https://' + host;
+function ctx(extra) {
+  return Object.assign(
+    {
+      site: SITE,
+      invite: INVITE,
+      scripts: store.list ? store.list() : [],
+      ua: ''
+    },
+    extra || {}
+  );
 }
 
-function loaderFor(url) {
-  return 'loadstring(game:HttpGet("' + url + '"))()';
+function cabeceras(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer-when-downgrade');
 }
 
-function send(res, status, body, type, extra) {
-  const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');
-  res.writeHead(status, Object.assign({
-    'content-type': type || 'text/html; charset=utf-8',
-    'content-length': buf.length,
-    'x-content-type-options': 'nosniff',
-    'referrer-policy': 'no-referrer',
-    'cache-control': 'no-store'
-  }, extra || {}));
-  if (res.req.method === 'HEAD') return res.end();
-  res.end(buf);
+function sendHtml(res, html, code) {
+  cabeceras(res);
+  res.writeHead(code || 200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-cache'
+  });
+  res.end(html);
 }
 
-function redirect(res, to) {
-  res.writeHead(303, { location: to, 'cache-control': 'no-store' });
-  res.end();
+function sendJson(res, code, obj) {
+  cabeceras(res);
+  res.writeHead(code, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store'
+  });
+  res.end(JSON.stringify(obj));
 }
 
-function readBody(req) {
+function sendText(res, code, txt) {
+  cabeceras(res);
+  res.writeHead(code, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*'
+  });
+  res.end(txt);
+}
+
+function notFound(res) {
+  sendHtml(
+    res,
+    '<!doctype html><meta charset="utf-8"><title>404</title>' +
+      '<body style="background:#07070b;color:#e6e6f0;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0;text-align:center">' +
+      '<div><h1 style="font-size:3rem;margin:0">404</h1><p style="color:#8a8aa0">Ese script no existe o fue borrado.</p>' +
+      '<a href="/" style="color:#9d8bff">Volver al inicio</a></div>',
+    404
+  );
+}
+
+function quiereJson(req) {
+  const a = String(req.headers.accept || '');
+  return a.includes('application/json') || req.headers['x-requested-with'] === 'fetch';
+}
+
+function leer(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
-    const chunks = [];
-    req.on('data', chunk => {
-      size += chunk.length;
-      if (size > MAX_BODY) { reject(new Error('Cuerpo demasiado grande.')); req.destroy(); return; }
-      chunks.push(chunk);
+    const trozos = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) { reject(new Error('Cuerpo demasiado grande')); req.destroy(); return; }
+      trozos.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => {
+      const raw = Buffer.concat(trozos).toString('utf8');
+      const tipo = String(req.headers['content-type'] || '');
+      try {
+        if (tipo.includes('application/json')) return resolve(JSON.parse(raw || '{}'));
+        const out = {};
+        new URLSearchParams(raw).forEach((v, k) => { out[k] = v; });
+        resolve(out);
+      } catch (e) {
+        resolve({});
+      }
+    });
     req.on('error', reject);
   });
 }
 
-async function form(req) {
-  const raw = await readBody(req);
-  const params = new URLSearchParams(raw);
-  const data = {};
-  for (const [k, v] of params) data[k] = v;
-  return data;
+let bot = null;
+
+function arrancarBot() {
+  if (!process.env.DH) return;
+  try {
+    const { Client, GatewayIntentBits } = require('discord.js');
+    bot = new Client({ intents: [GatewayIntentBits.Guilds] });
+    bot.once('ready', () => console.log('[bot] conectado como ' + bot.user.tag));
+    bot.login(process.env.DH).catch((e) => console.log('[bot] ' + e.message));
+  } catch (e) {
+    console.log('[bot] inactivo: ' + e.message);
+  }
 }
 
-function cleanName(name) {
-  const raw = String(name || 'script.lua').split(/[\\/]/).pop().trim();
-  const safe = raw.replace(/[^\w.\- ]+/g, '_').slice(0, 64) || 'script.lua';
-  return /\.lua$/i.test(safe) ? safe : safe + '.lua';
+async function invitar() {
+  if (!bot || !bot.isReady()) return null;
+  const g = await bot.guilds.fetch(GUILD);
+  const yo = g.members.me;
+  const canal = g.channels.cache.find(
+    (c) => c.type === 0 && c.permissionsFor(yo) && c.permissionsFor(yo).has('CreateInstantInvite')
+  );
+  if (!canal) return null;
+  const inv = await canal.createInvite({ maxAge: 86400, maxUses: 0, unique: true });
+  return inv.url;
 }
 
-async function vistaScripts(req, res, extra) {
-  const data = extra && extra.form ? extra.form : {};
-  const code = String(data.codigo || '');
-  const name = String(data.nombre || '');
-  let report = null;
-  let error = extra && extra.error ? extra.error : '';
+function handleScript(req, res, p, q) {
+  const partes = p.slice(3).split('/').filter(Boolean);
+  const id = partes[0] || '';
+  const esRaw = partes[1] === 'raw';
 
-  if (code.trim()) {
-    report = analyze(code);
-    if (!report.ok) {
-      error = report.error;
-      report = null;
-    }
+  if (!/^[a-f0-9]{6,32}$/.test(id)) return notFound(res);
+
+  const rec = store.get ? store.get(id) : null;
+  if (!rec) return notFound(res);
+
+  if (!validar(id, q)) {
+    return sendText(res, 403, '-- Enlace invalido o firma alterada');
   }
 
-  send(res, extra && extra.status ? extra.status : 200, scriptsView.page({
-    code,
-    name,
-    report,
-    error,
-    publicado: extra && extra.publicado ? extra.publicado : null
-  }));
-}
+  const ahora = Date.now();
+  if (rec.exp && ahora > rec.exp) return sendText(res, 410, '-- Enlace expirado');
+  if (rec.max && rec.uses >= rec.max) return sendText(res, 410, '-- Limite de usos alcanzado');
 
-async function analizar(req, res) {
-  if (!limit('a:' + ip(req), 40, 60000)) return vistaScripts(req, res, { status: 429, error: 'Demasiados analisis. Espera un minuto.' });
-  const data = await form(req);
-  return vistaScripts(req, res, { form: data });
-}
+  const bypass = q.get('d') === '1';
 
-async function publicar(req, res) {
-  if (!limit('p:' + ip(req), 15, 600000)) return vistaScripts(req, res, { status: 429, error: 'Limite de publicaciones alcanzado.' });
-  const data = await form(req);
-  const code = String(data.codigo || '');
-  const name = cleanName(data.nombre);
-
-  if (!code.trim()) return vistaScripts(req, res, { status: 400, form: data, error: 'El script esta vacio.' });
-  if (Buffer.byteLength(code) > MAX_KB * 1024) return vistaScripts(req, res, { status: 400, form: data, error: 'Supera los ' + MAX_KB + ' KB.' });
-
-  const report = analyze(code);
-  if (report.ok && report.broken) {
-    return vistaScripts(req, res, { status: 422, form: data, error: 'La estructura Lua esta rota: revisa los bloques marcados antes de publicar.' });
+  if (!esRaw && !bypass && agent.isBrowser(req)) {
+    const link = SITE + '/s/' + id + '?' + firmar(id, rec.exp || 0, rec.max || 0);
+    return sendHtml(
+      res,
+      render(stealMod, {
+        loader: "loadstring(game:HttpGet('" + link + "'))()",
+        invite: INVITE,
+        nombre: rec.name
+      })
+    );
   }
 
-  const id = store.newId();
-  const days = Number(data.dias || 0);
-  const expires = days > 0 ? Date.now() + days * 86400000 : 0;
-  const maxUses = Math.max(0, Math.min(100000, Number(data.usos || 0)));
-  const final = build({ code });
-
-  store.save({
-    id,
-    name,
-    code: final,
-    lines: code.split('\n').length,
-    size: Buffer.byteLength(final),
-    created: Date.now(),
-    expires,
-    maxUses,
-    uses: 0
-  });
-
-  const sig = token.sign(id, expires);
-  return redirect(res, '/s/' + id + '?t=' + sig + '&e=' + expires);
-}
-
-function handleScript(req, res, url) {
-  const id = url.pathname.split('/').filter(Boolean)[1] || '';
-  const doc = store.get(id);
-
-  if (!doc) return send(res, 404, 'Script no encontrado', 'text/plain; charset=utf-8');
-  if (doc.expires && Date.now() > doc.expires) return send(res, 410, 'Enlace caducado', 'text/plain; charset=utf-8');
-  if (doc.maxUses && doc.uses >= doc.maxUses) return send(res, 429, 'Limite de usos alcanzado', 'text/plain; charset=utf-8');
-
-  const exp = doc.expires || 0;
-  const sig = url.searchParams.get('t') || '';
-  if (!token.verify(doc.id, exp, sig)) return send(res, 403, 'Firma invalida', 'text/plain; charset=utf-8');
-
-  doc.uses++;
-  store.update(doc.id, { uses: doc.uses });
-  return send(res, 200, doc.code, 'text/plain; charset=utf-8', { 'x-darknes': 'raw' });
-}
-
-async function herramienta(req, res, id) {
-  if (!limit('h:' + ip(req), 30, 60000)) return toolsViewPage(res, { activa: id, error: 'Demasiadas peticiones.' });
-  const data = await form(req);
-  const code = String(data.codigo || '');
-
-  if (id === 'menu') {
-    return toolsViewPage(res, { activa: id, out: menuCode(data.titulo || 'Darknes Hub') });
-  }
-
-  if (!code.trim()) return toolsViewPage(res, { activa: id, error: 'Pega un codigo primero.' });
-  if (Buffer.byteLength(code) > MAX_KB * 1024) return toolsViewPage(res, { activa: id, error: 'Supera los ' + MAX_KB + ' KB.' });
-
-  if (id === 'ofuscar') {
-    return toolsViewPage(res, { activa: id, code, out: build({ code }) });
-  }
-
-  if (id === 'desofuscar') {
-    return toolsViewPage(res, { activa: id, code, out: beautifyCode(code) });
-  }
-
-  if (id === 'marca') {
-    const marca = '--[[ ' + (data.autor || 'Darknes Hub') + ' | discord.gg/ykHwgmQnD ]]\n';
-    return toolsViewPage(res, { activa: id, code, out: marca + code });
-  }
-
-  return toolsViewPage(res, { activa: id, error: 'Herramienta desconocida.' });
-}
-
-function toolsViewPage(res, opts) {
-  send(res, 200, toolsView.page(opts));
-}
-
-async function handleDiscord(req, res) {
-  const link = await discord.invite();
-  const info = discord.status();
-  return send(res, 200, discordView.page({ invite: link, estado: info.estado, tag: info.tag }));
+  if (store.touch) store.touch(id);
+  sendText(res, 200, rec.code);
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url || '/', 'http://' + (req.headers.host || 'localhost'));
-  const path = url.pathname;
+  let url;
+  try {
+    url = new URL(req.url, SITE);
+  } catch (e) {
+    return notFound(res);
+  }
+
+  let p;
+  try {
+    p = decodeURIComponent(url.pathname);
+  } catch (e) {
+    p = url.pathname;
+  }
+  const q = url.searchParams;
 
   try {
-    if (path === '/healthz') return send(res, 200, 'ok', 'text/plain; charset=utf-8');
+    if (serveStatic(req, res)) return;
 
     if (req.method === 'GET' || req.method === 'HEAD') {
-      if (staticFiles.serve(req, res, path)) return;
-      if (path === '/') return send(res, 200, homeView.page());
-      if (path === '/scripts') return vistaScripts(req, res, {});
-      if (path === '/herramientas') return toolsViewPage(res, {});
-      if (path === '/discord') return await handleDiscord(req, res);
-      if (path === '/s' || path.startsWith('/s/')) return handleScript(req, res, url);
-      return send(res, 404, '<h1>404</h1><p><a href="/">Volver</a></p>');
+      if (p === '/') return sendHtml(res, render(homeMod, ctx()));
+      if (p === '/scripts') return sendHtml(res, render(scriptsMod, ctx()));
+      if (p === '/herramientas') return sendHtml(res, render(toolsMod, ctx()));
+      if (p === '/discord') return sendHtml(res, render(discordMod, ctx()));
+
+      if (p === '/api/check') {
+        return sendJson(res, 200, { ok: true, ua: agent.ua(req), browser: agent.isBrowser(req), headers: req.headers });
+      }
+      if (p === '/api/whoami') {
+        return sendJson(res, 200, { ua: agent.ua(req), browser: agent.isBrowser(req) });
+      }
+      if (p === '/api/ping-lua') return sendText(res, 200, 'pong-darknes');
+      if (p === '/api/scripts') {
+        return sendJson(res, 200, {
+          ok: true,
+          scripts: (store.list ? store.list() : []).map((s) => ({
+            id: s.id, name: s.name, uses: s.uses, max: s.max, exp: s.exp
+          }))
+        });
+      }
+
+      if (p.startsWith('/s/')) return handleScript(req, res, p, q);
+      if (p === '/favicon.ico') { res.writeHead(204); return res.end(); }
+      return notFound(res);
     }
 
     if (req.method === 'POST') {
-      if (path === '/scripts/analizar') return await analizar(req, res);
-      if (path === '/scripts/publicar') return await publicar(req, res);
-      if (path.startsWith('/herramientas/')) return await herramienta(req, res, path.split('/').pop());
-      return redirect(res, '/');
+      const body = await leer(req);
+
+      if (p === '/api/analyze') {
+        const code = String(body.code || '');
+        if (!code.trim()) return sendJson(res, 400, { ok: false, error: 'Pega un script primero.' });
+        if (Buffer.byteLength(code) > MAX_SCRIPT) return sendJson(res, 413, { ok: false, error: 'El limite es 200 KB.' });
+        const r = analyzer.analyze(code);
+        return sendJson(res, 200, Object.assign({ ok: true }, r));
+      }
+
+      if (p === '/api/ofuscar') {
+        const code = String(body.code || '');
+        if (!code.trim()) return sendJson(res, 400, { ok: false, error: 'Pega un script primero.' });
+        if (Buffer.byteLength(code) > MAX_SCRIPT) return sendJson(res, 413, { ok: false, error: 'El limite es 200 KB.' });
+        try {
+          const out = minify.build(code);
+          return sendJson(res, 200, { ok: true, code: out, bytes: Buffer.byteLength(out) });
+        } catch (e) {
+          return sendJson(res, 400, { ok: false, error: 'No se pudo ofuscar: ' + e.message });
+        }
+      }
+
+      if (p === '/api/desofuscar') {
+        const code = String(body.code || '');
+        if (!code.trim()) return sendJson(res, 400, { ok: false, error: 'Pega un script primero.' });
+        if (Buffer.byteLength(code) > MAX_SCRIPT) return sendJson(res, 413, { ok: false, error: 'El limite es 200 KB.' });
+        try {
+          return sendJson(res, 200, { ok: true, code: beautify(code) });
+        } catch (e) {
+          return sendJson(res, 400, { ok: false, error: 'No se pudo ordenar: ' + e.message });
+        }
+      }
+
+      if (p === '/api/publicar') {
+        const code = String(body.code || '');
+        if (!code.trim()) return sendJson(res, 400, { ok: false, error: 'Pega un script primero.' });
+        if (Buffer.byteLength(code) > MAX_SCRIPT) return sendJson(res, 413, { ok: false, error: 'El limite es 200 KB.' });
+
+        let ofuscado;
+        try {
+          ofuscado = minify.build(code);
+        } catch (e) {
+          return sendJson(res, 400, { ok: false, error: 'No se pudo ofuscar: ' + e.message });
+        }
+
+        const id = crypto.randomBytes(6).toString('hex');
+        const dias = Math.min(Math.max(Number(body.dias) || 0, 0), 365);
+        const max = Math.min(Math.max(Number(body.max) || 0, 0), 100000);
+        const exp = dias ? Date.now() + dias * 86400000 : 0;
+        const nombre = String(body.nombre || 'script').slice(0, 60).trim() || 'script';
+
+        store.create({
+          id: id,
+          name: nombre,
+          code: ofuscado,
+          orig: code,
+          exp: exp,
+          max: max,
+          uses: 0,
+          created: Date.now()
+        });
+
+        const link = SITE + '/s/' + id + '?' + firmar(id, exp, max);
+        const loader = "loadstring(game:HttpGet('" + link + "'))()";
+
+        if (quiereJson(req)) {
+          return sendJson(res, 200, { ok: true, id: id, url: link, loader: loader });
+        }
+        return sendHtml(res, render(scriptsMod, ctx({ publicado: { url: link, loader: loader, name: nombre } })));
+      }
+
+      if (p === '/api/bot/invite') {
+        try {
+          const url2 = await invitar();
+          if (!url2) return sendJson(res, 503, { ok: false, error: 'El bot no esta listo o le falta permiso.' });
+          return sendJson(res, 200, { ok: true, url: url2 });
+        } catch (e) {
+          return sendJson(res, 500, { ok: false, error: e.message });
+        }
+      }
+
+      return notFound(res);
     }
 
-    return send(res, 405, 'Metodo no permitido', 'text/plain; charset=utf-8');
-  } catch (err) {
-    return send(res, 500, '<h1>Error</h1><p>' + esc(err.message) + '</p>', 'text/html; charset=utf-8');
+    return notFound(res);
+  } catch (e) {
+    console.error('[error]', e);
+    if (!res.headersSent) sendJson(res, 500, { ok: false, error: e.message });
+    else res.end();
   }
 });
 
-store.ensure();
-store.prune();
-discord.boot();
-server.listen(PORT, HOST, () => console.log('Darknes Hub en ' + HOST + ':' + PORT));
-
-process.on('SIGTERM', () => server.close(() => process.exit(0)));
+server.listen(PORT, () => {
+  console.log('Darknes Hub en ' + SITE + ' (puerto ' + PORT + ')');
+  arrancarBot();
+});

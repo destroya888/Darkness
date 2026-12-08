@@ -79,3 +79,10 @@ pre.salida{font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1
 .mini-drop svg{width:20px;height:20px;color:var(--vio);flex:0 0 20px}
 .mini-drop b{font-size:13.5px}
 .mini-drop span{font-size:12px;color:var(--gris)}
+.exito{margin-top:18px;padding:16px;border:1px solid rgba(52,211,153,.35);border-radius:14px;background:rgba(16,185,129,.07)}
+.exito pre{margin:10px 0;padding:12px;border-radius:10px;background:#05050a;overflow-x:auto;font-size:.72rem;color:#9ef0c8}
+.exito .acciones{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
+.exito .btn{flex:1;min-width:130px;padding:11px;border-radius:10px;text-align:center}
+.exito .btn.suave{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:#e8e8f4;text-decoration:none}
+.nota.chico{font-size:.66rem;color:#6d6d85}
+.contador.pasado{color:#f87171}

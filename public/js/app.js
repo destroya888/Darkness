@@ -27,6 +27,8 @@ async function copy(text, ok) {
   }
 }
 
+window.copy = copy;
+
 const burger = $('#burger');
 const drawer = $('#drawer');
 const scrim = $('#scrim');
@@ -49,8 +51,4 @@ document.addEventListener('keydown', e => {
 
 document.querySelectorAll('[data-snippet]').forEach(btn => {
   btn.addEventListener('click', () => copy(btn.getAttribute('data-snippet'), 'Fragmento copiado'));
-});
-
-window.addEventListener('DOMContentLoaded', () => {
-  import('/js/ads.js').catch(() => {});
 });

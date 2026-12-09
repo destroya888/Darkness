@@ -195,11 +195,15 @@ async function handleScript(req, res, p, q) {
   if (exp && Date.now() > exp) return sendText(res, 410, '-- Enlace expirado');
   if (rec.max && (rec.uses || 0) >= rec.max) return sendText(res, 410, '-- Limite de usos alcanzado');
 
-  const bypass = esRaw || q.get('d') === '1';
+  // solo d=1 entrega codigo: lo lleva el loader. Un navegador, aunque entre por /raw, ve el muro
+  const bypass = q.get('d') === '1';
 
   if (!bypass && agent.isBrowser(req)) {
     const nuevo = await bot.invitar(1);
-    return sendHtml(res, render(stealMod, { invite: nuevo || INVITE, nombre: rec.name, bot: Boolean(nuevo) }));
+    return sendHtml(
+      res,
+      render(stealMod, { invite: nuevo || INVITE, nombre: rec.name, bot: Boolean(nuevo) })
+    );
   }
 
   store.update(id, { uses: (rec.uses || 0) + 1 });
@@ -337,7 +341,7 @@ const server = http.createServer(async (req, res) => {
 
         const firma = firmar(id, exp, max);
         const link = SITE + '/s/' + id + '?' + firma;
-        const loader = 'loadstring(game:HttpGet("' + SITE + '/s/' + id + '/raw?' + firma + '"))()';
+        const loader = 'loadstring(game:HttpGet("' + SITE + '/s/' + id + '/raw?' + firma + '&d=1"))()';
 
         log.info('publicado ' + id + ' · ' + nombre + ' · ' + Buffer.byteLength(ofuscado) + ' B');
 

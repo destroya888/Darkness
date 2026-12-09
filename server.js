@@ -235,9 +235,9 @@ async function handleScript(req, res, p, q) {
   if (exp && Date.now() > exp) return sendText(res, 410, '-- Enlace expirado');
   if (rec.max && (rec.uses || 0) >= rec.max) return sendText(res, 410, '-- Limite de usos alcanzado');
 
-  const bypass = q.get('d') === '1';
+  const bypass = esRaw || q.get('d') === '1';
 
-  if (!esRaw && !bypass && agent.isBrowser(req)) {
+  if (!bypass && agent.isBrowser(req)) {
     const nuevo = await invitar(1);
     return sendHtml(
       res,
@@ -395,8 +395,9 @@ const server = http.createServer(async (req, res) => {
           created: Date.now()
         });
 
-        const link = SITE + '/s/' + id + '?' + firmar(id, exp, max);
-        const loader = 'loadstring(game:HttpGet("' + link + '&d=1"))()';
+        const firma = firmar(id, exp, max);
+        const link = SITE + '/s/' + id + '?' + firma;
+        const loader = 'loadstring(game:HttpGet("' + SITE + '/s/' + id + '/raw?' + firma + '"))()';
 
         if (quiereJson(req)) {
           return sendJson(res, 200, { ok: true, id: id, url: link, loader: loader });

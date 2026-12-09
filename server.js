@@ -12,6 +12,7 @@ const menuMod = require('./lib/lua/menu');
 const store = require('./lib/store');
 const agent = require('./lib/http/agent');
 const staticMod = require('./lib/http/static');
+const bot = require('./lib/bot');
 
 const homeMod = require('./lib/views/home');
 const scriptsMod = require('./lib/views/scripts');
@@ -183,42 +184,6 @@ function marca(code, autor) {
   return '--[[\n  ' + nom + '\n  Discord: ' + INVITE + '\n  Protegido con Darknes Hub\n]]\n\n' + code;
 }
 
-let bot = null;
-
-function arrancarBot() {
-  if (!process.env.DH) return;
-  try {
-    const { Client, GatewayIntentBits } = require('discord.js');
-    bot = new Client({ intents: [GatewayIntentBits.Guilds] });
-    bot.once('ready', () => console.log('[bot] conectado como ' + bot.user.tag));
-    bot.login(process.env.DH).catch((e) => console.log('[bot] ' + e.message));
-  } catch (e) {
-    console.log('[bot] inactivo: ' + e.message);
-  }
-}
-
-async function invitar(usos) {
-  if (!bot || !bot.isReady()) return null;
-  try {
-    const g = await bot.guilds.fetch(GUILD);
-    const yo = g.members.me;
-    const canal = g.channels.cache.find(
-      (c) => c.type === 0 && c.permissionsFor(yo) && c.permissionsFor(yo).has('CreateInstantInvite')
-    );
-    if (!canal) return null;
-    const inv = await canal.createInvite({
-      maxAge: 3600,
-      maxUses: usos || 1,
-      unique: true,
-      reason: 'Darknes Hub'
-    });
-    return inv.url;
-  } catch (e) {
-    console.log('[bot] invite: ' + e.message);
-    return null;
-  }
-}
-
 async function handleScript(req, res, p, q) {
   const partes = p.slice(3).split('/').filter(Boolean);
   const id = partes[0] || '';
@@ -238,7 +203,7 @@ async function handleScript(req, res, p, q) {
   const bypass = esRaw || q.get('d') === '1';
 
   if (!bypass && agent.isBrowser(req)) {
-    const nuevo = await invitar(1);
+    const nuevo = await bot.invitar(1);
     return sendHtml(
       res,
       render(stealMod, {
@@ -277,7 +242,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/scripts') return sendHtml(res, render(scriptsMod, {}));
       if (p === '/herramientas') return sendHtml(res, render(toolsMod, {}));
       if (p === '/discord') {
-        const nuevo = await invitar(1);
+        const nuevo = await bot.invitar(1);
         return sendHtml(res, render(discordMod, {
           invite: nuevo || INVITE,
           estado: nuevo ? 'generando invites' : 'invite fijo',
@@ -406,7 +371,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (p === '/api/bot/invite') {
-        const nuevo = await invitar(Number(body.usos) || 1);
+        const nuevo = await bot.invitar(Number(body.usos) || 1);
         if (!nuevo) return sendJson(res, 503, { ok: false, error: 'El bot no esta listo o le falta permiso.' });
         return sendJson(res, 200, { ok: true, url: nuevo });
       }
@@ -426,5 +391,5 @@ server.listen(PORT, () => {
   console.log('Darknes Hub en ' + SITE + ' (puerto ' + PORT + ')');
   store.ensure();
   try { store.prune(); } catch (e) {}
-  arrancarBot();
+  bot.arrancar({ token: process.env.DH, guild: GUILD, invite: INVITE });
 });

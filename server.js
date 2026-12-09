@@ -13,6 +13,7 @@ const store = require('./lib/store');
 const agent = require('./lib/http/agent');
 const staticMod = require('./lib/http/static');
 const bot = require('./lib/bot');
+const log = require('./lib/log');
 
 const homeMod = require('./lib/views/home');
 const scriptsMod = require('./lib/views/scripts');
@@ -42,7 +43,7 @@ function serveStatic(req, res, ruta) {
   try {
     return staticFn(req, res, ruta) === true;
   } catch (e) {
-    console.log('[static] ' + e.message);
+    log.warn('static: ' + e.message);
     return false;
   }
 }
@@ -112,19 +113,13 @@ function cabeceras(res) {
 
 function sendHtml(res, html, code) {
   cabeceras(res);
-  res.writeHead(code || 200, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'no-cache'
-  });
+  res.writeHead(code || 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
   res.end(html);
 }
 
 function sendJson(res, code, obj) {
   cabeceras(res);
-  res.writeHead(code, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store'
-  });
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj));
 }
 
@@ -204,14 +199,7 @@ async function handleScript(req, res, p, q) {
 
   if (!bypass && agent.isBrowser(req)) {
     const nuevo = await bot.invitar(1);
-    return sendHtml(
-      res,
-      render(stealMod, {
-        invite: nuevo || INVITE,
-        nombre: rec.name,
-        bot: Boolean(nuevo)
-      })
-    );
+    return sendHtml(res, render(stealMod, { invite: nuevo || INVITE, nombre: rec.name, bot: Boolean(nuevo) }));
   }
 
   store.update(id, { uses: (rec.uses || 0) + 1 });
@@ -253,16 +241,12 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/check') {
         return sendJson(res, 200, { ok: true, ua: agent.ua(req), browser: agent.isBrowser(req), headers: req.headers });
       }
-      if (p === '/api/whoami') {
-        return sendJson(res, 200, { ua: agent.ua(req), browser: agent.isBrowser(req) });
-      }
+      if (p === '/api/whoami') return sendJson(res, 200, { ua: agent.ua(req), browser: agent.isBrowser(req) });
       if (p === '/api/ping-lua') return sendText(res, 200, 'pong-darknes');
       if (p === '/api/scripts') {
         return sendJson(res, 200, {
           ok: true,
-          scripts: listar().map((s) => ({
-            id: s.id, name: s.name, uses: s.uses, max: s.max, exp: expira(s)
-          }))
+          scripts: listar().map((s) => ({ id: s.id, name: s.name, uses: s.uses, max: s.max, exp: expira(s) }))
         });
       }
 
@@ -349,24 +333,15 @@ const server = http.createServer(async (req, res) => {
         const exp = dias ? Date.now() + dias * 86400000 : 0;
         const nombre = String(body.nombre || 'script').slice(0, 60).trim() || 'script';
 
-        store.save({
-          id: id,
-          name: nombre,
-          code: ofuscado,
-          orig: code,
-          expires: exp,
-          max: max,
-          uses: 0,
-          created: Date.now()
-        });
+        store.save({ id: id, name: nombre, code: ofuscado, orig: code, expires: exp, max: max, uses: 0, created: Date.now() });
 
         const firma = firmar(id, exp, max);
         const link = SITE + '/s/' + id + '?' + firma;
         const loader = 'loadstring(game:HttpGet("' + SITE + '/s/' + id + '/raw?' + firma + '"))()';
 
-        if (quiereJson(req)) {
-          return sendJson(res, 200, { ok: true, id: id, url: link, loader: loader });
-        }
+        log.info('publicado ' + id + ' · ' + nombre + ' · ' + Buffer.byteLength(ofuscado) + ' B');
+
+        if (quiereJson(req)) return sendJson(res, 200, { ok: true, id: id, url: link, loader: loader });
         return sendHtml(res, render(scriptsMod, { code: code, publicado: { url: link, loader: loader } }));
       }
 
@@ -381,14 +356,16 @@ const server = http.createServer(async (req, res) => {
 
     return notFound(res);
   } catch (e) {
-    console.error('[error]', e);
+    log.err(e.stack || e.message);
     if (!res.headersSent) sendJson(res, 500, { ok: false, error: e.message });
     else res.end();
   }
 });
 
+log.banner('DARKNES HUB', 'scripts protegidos para Delta');
+
 server.listen(PORT, () => {
-  console.log('Darknes Hub en ' + SITE + ' (puerto ' + PORT + ')');
+  log.ok('servidor en ' + SITE + ' · puerto ' + PORT);
   store.ensure();
   try { store.prune(); } catch (e) {}
   bot.arrancar({ token: process.env.DH, guild: GUILD, invite: INVITE });

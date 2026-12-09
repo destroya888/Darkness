@@ -20,11 +20,13 @@ const scriptsMod = require('./lib/views/scripts');
 const toolsMod = require('./lib/views/tools');
 const discordMod = require('./lib/views/discord');
 const stealMod = require('./lib/views/steal');
+const panelMod = require('./lib/views/panel');
 
 const PORT = Number(process.env.PORT || 3000);
 const SITE = String(process.env.SITE_URL || 'http://localhost:' + PORT).replace(/\/+$/, '');
 const INVITE = process.env.DISCORD_INVITE || 'https://discord.gg/ykHwgmQnD';
 const GUILD = process.env.SID || '1571016148332453890';
+const CLAVE = process.env.PANEL_CLAVE || 'miname123';
 
 const MAX_SCRIPT = 200 * 1024;
 const MAX_BODY = 1024 * 1024;
@@ -69,6 +71,7 @@ function secreto() {
 const SECRET = secreto();
 
 const hmac = (t) => crypto.createHmac('sha256', SECRET).update(t).digest('base64url');
+const COOKIE = hmac('panel-abierto');
 
 function firmar(id, exp, max) {
   return 'e=' + exp + '&m=' + max + '&s=' + encodeURIComponent(hmac(id + '|' + exp + '|' + max));
@@ -106,6 +109,59 @@ function expira(rec) {
   return Number(rec.expires || rec.exp || 0);
 }
 
+function filas() {
+  return listar().map((s) => {
+    const firma = firmar(s.id, expira(s), s.max || 0);
+    return {
+      id: s.id,
+      name: s.name,
+      uses: s.uses || 0,
+      max: s.max || 0,
+      exp: expira(s),
+      created: s.created,
+      peso: Buffer.byteLength(s.code || ''),
+      url: SITE + '/s/' + s.id + '?' + firma,
+      urlRaw: SITE + '/s/' + s.id + '/raw?' + firma + '&d=1'
+    };
+  });
+}
+
+function borrar(id) {
+  if (!/^[a-f0-9]{6,32}$/.test(id)) return false;
+  try {
+    fs.unlinkSync(path.join(DIR_SCRIPTS, id + '.json'));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function cookieDe(req) {
+  const c = String(req.headers.cookie || '');
+  const m = c.match(/(?:^|;\s*)panel=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
+function abierto(req) {
+  return cookieDe(req) === COOKIE;
+}
+
+const fallos = new Map();
+function castigar(ip) {
+  const ahora = Date.now();
+  let f = fallos.get(ip);
+  if (!f || ahora - f.desde > 600000) {
+    f = { n: 0, desde: ahora };
+    fallos.set(ip, f);
+  }
+  f.n++;
+  return f.n;
+}
+function bloqueado(ip) {
+  const f = fallos.get(ip);
+  return Boolean(f && f.n >= 12 && Date.now() - f.desde < 600000);
+}
+
 function cabeceras(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer-when-downgrade');
@@ -131,6 +187,11 @@ function sendText(res, code, txt) {
     'Access-Control-Allow-Origin': '*'
   });
   res.end(txt);
+}
+
+function ir(res, destino) {
+  res.writeHead(303, { Location: destino, 'Cache-Control': 'no-store' });
+  res.end();
 }
 
 function notFound(res) {
@@ -182,7 +243,6 @@ function marca(code, autor) {
 async function handleScript(req, res, p, q) {
   const partes = p.slice(3).split('/').filter(Boolean);
   const id = partes[0] || '';
-  const esRaw = partes[1] === 'raw';
 
   if (!/^[a-f0-9]{6,32}$/.test(id)) return notFound(res);
 
@@ -195,15 +255,11 @@ async function handleScript(req, res, p, q) {
   if (exp && Date.now() > exp) return sendText(res, 410, '-- Enlace expirado');
   if (rec.max && (rec.uses || 0) >= rec.max) return sendText(res, 410, '-- Limite de usos alcanzado');
 
-  // solo d=1 entrega codigo: lo lleva el loader. Un navegador, aunque entre por /raw, ve el muro
   const bypass = q.get('d') === '1';
 
   if (!bypass && agent.isBrowser(req)) {
     const nuevo = await bot.invitar(1);
-    return sendHtml(
-      res,
-      render(stealMod, { invite: nuevo || INVITE, nombre: rec.name, bot: Boolean(nuevo) })
-    );
+    return sendHtml(res, render(stealMod, { invite: nuevo || INVITE, nombre: rec.name, bot: Boolean(nuevo) }));
   }
 
   store.update(id, { uses: (rec.uses || 0) + 1 });
@@ -242,6 +298,15 @@ const server = http.createServer(async (req, res) => {
         }));
       }
 
+      if (p === '/panel') {
+        if (q.get('salir') === '1') {
+          res.setHeader('Set-Cookie', 'panel=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+          return ir(res, '/panel');
+        }
+        if (!abierto(req)) return sendHtml(res, render(panelMod.entrada, { error: '' }));
+        return sendHtml(res, render(panelMod.listado, { lista: filas(), site: SITE }));
+      }
+
       if (p === '/api/check') {
         return sendJson(res, 200, { ok: true, ua: agent.ua(req), browser: agent.isBrowser(req), headers: req.headers });
       }
@@ -261,6 +326,26 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST') {
       const body = await leer(req);
+      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
+      if (p === '/panel') {
+        if (bloqueado(ip)) {
+          return sendHtml(res, render(panelMod.entrada, { error: 'Demasiados intentos. Espera 10 minutos.' }), 429);
+        }
+        if (String(body.clave || '') !== CLAVE) {
+          castigar(ip);
+          return sendHtml(res, render(panelMod.entrada, { error: 'Contraseña incorrecta.' }), 401);
+        }
+        res.setHeader('Set-Cookie', 'panel=' + encodeURIComponent(COOKIE) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800');
+        return ir(res, '/panel');
+      }
+
+      if (p === '/panel/borrar') {
+        if (!abierto(req)) return ir(res, '/panel');
+        borrar(String(body.id || ''));
+        log.info('panel: enlace borrado ' + body.id);
+        return ir(res, '/panel');
+      }
 
       if (p.startsWith('/herramientas/')) {
         const id = p.slice('/herramientas/'.length).replace(/\/+$/, '');

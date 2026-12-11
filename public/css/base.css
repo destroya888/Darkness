@@ -5,7 +5,15 @@
 }
 html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
 body{background:var(--bg);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.6;font-size:16px;overflow-x:hidden;padding-bottom:env(safe-area-inset-bottom)}
-.gif{position:fixed;inset:0;z-index:-4;background:url("https://c.tenor.com/rGmJK9hPI9IAAAAd/tenor.gif") center/cover;opacity:.34;filter:saturate(.75)}
+.gif{position:fixed;inset:0;z-index:-4;opacity:.5;
+  background:
+    radial-gradient(60% 45% at 20% 15%,rgba(111,59,216,.4),transparent 70%),
+    radial-gradient(55% 45% at 82% 30%,rgba(169,123,255,.28),transparent 72%),
+    radial-gradient(70% 55% at 45% 95%,rgba(34,211,238,.16),transparent 70%),
+    linear-gradient(160deg,#0b0716,#06050b 60%,#0a0614);
+  animation:fondo 28s ease-in-out infinite alternate;
+}
+@keyframes fondo{from{transform:scale(1) translate3d(0,0,0)}to{transform:scale(1.15) translate3d(-2%,-3%,0)}}
 .aura{position:fixed;inset:0;z-index:-3;background:radial-gradient(120% 70% at 50% -10%,rgba(169,123,255,.22),transparent 62%),linear-gradient(180deg,rgba(6,5,11,.55),rgba(6,5,11,.96) 60%,var(--bg))}
 .fog{position:fixed;inset:-30%;z-index:-2;pointer-events:none;background:radial-gradient(closest-side,rgba(169,123,255,.16),transparent 70%)}
 .fog-a{animation:fogA 26s ease-in-out infinite alternate}
